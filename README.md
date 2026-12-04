@@ -21,6 +21,7 @@
 | OPLUS_LINEAGE_VIBRATOR_HAL | USE_EFFECT_STREAM | Enable effect stream feature | false |
 | OPLUS_SENSORS | BACKEND_SUBHAL_LIB_NAME | Oplus Sensors SubHAL backend library name | sensors.qsh.so |
 | OPLUS_SENSORS | ENABLE_FUSIONLIGHT | Enable FusionLight plugin | false |
+| OPLUS_SENSORS | ENABLE_PEDOMETER_MINUTE | Enable pedometer_minute plugin | false |
 
 When neither `HTPR_ENABLE_NODE` nor `HTPR_ENABLE_VALUE` is set, HighTouchPollingRate
 keeps automatic node detection and uses `sys.touch.report_rate` (default mode `3`).
