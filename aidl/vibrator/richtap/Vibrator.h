@@ -4,6 +4,7 @@
  */
 
 #include <aidl/android/hardware/vibrator/BnVibrator.h>
+#include "HapticsBackend.h"
 
 namespace aidl {
 namespace android {
@@ -11,8 +12,10 @@ namespace hardware {
 namespace vibrator {
 
 class Vibrator : public BnVibrator {
+  private:
+    const std::shared_ptr<HapticsBackend> mBackend;
   public:
-    Vibrator();
+    explicit Vibrator(std::shared_ptr<HapticsBackend> backend);
 
     ndk::ScopedAStatus getCapabilities(int32_t* _aidl_return) override;
     ndk::ScopedAStatus off() override;

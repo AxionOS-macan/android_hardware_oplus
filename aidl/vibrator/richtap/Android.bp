@@ -10,7 +10,10 @@ cc_binary {
         "-Wall",
         "-Werror",
         "-DLOG_TAG=\"android.hardware.vibrator.service.oplus\"",
-    ],
+    ] + select(soong_config_variable("OPLUS_RICHTAP", "USE_LIVETAP"), {
+        true: ["-DOPLUS_VIBRATOR_DEFAULT_LIVETAP=1"],
+        default: ["-DOPLUS_VIBRATOR_DEFAULT_LIVETAP=0"],
+    }),
     relative_install_path: "hw",
     init_rc: ["android.hardware.vibrator.service.oplus-richtap.rc"],
     vintf_fragments: [
@@ -19,6 +22,8 @@ cc_binary {
     srcs: [
         "service.cpp",
         "Vibrator.cpp",
+        "HapticsBackend.cpp",
+        "RichtapVibrator.cpp",
     ],
     shared_libs: [
         "libcutils",
@@ -26,6 +31,8 @@ cc_binary {
         "liblog",
         "libbase",
         "libbinder_ndk",
+        "libdl",
+        "vendor.aac.hardware.richtap.vibrator-V2-ndk",
         "libaacvibrator",
         "android.hardware.vibrator-V2-ndk",
     ],
