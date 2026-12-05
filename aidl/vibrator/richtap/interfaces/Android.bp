@@ -1,0 +1,18 @@
+// Interface snapshots from richtap-haptics/RichTapCoreForAndroidT.
+aidl_interface {
+    name: "vendor.aac.hardware.richtap.vibrator",
+    owner: "aac",
+    vendor_available: true,
+    srcs: ["vendor/aac/hardware/richtap/vibrator/*.aidl"],
+    stability: "vintf",
+    frozen: true,
+    versions_with_info: [
+        { version: "1", imports: [] },
+        { version: "2", imports: [] },
+    ],
+    backend: {
+        java: { platform_apis: true },
+        ndk: { enabled: true },
+        cpp: { enabled: false },
+    },
+}
