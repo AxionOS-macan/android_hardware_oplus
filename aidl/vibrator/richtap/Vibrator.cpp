@@ -97,10 +97,93 @@ std::optional<uint32_t> mapEffectToPrebakedId(Effect effect) {
     }
 }
 
+// LiveTap's built-in prebaked ids are long effects, not clicks, so play the same
+// RichTap HE1 transients the framework sends through the extension instead.
+static std::vector<int32_t> getLiveTapPattern(Effect effect) {
+    auto transient = [](int32_t frequency) {
+        std::vector<int32_t> pattern(18, 0);
+        pattern[0] = 1;
+        pattern[1] = 0x1001;
+        pattern[3] = 100;
+        pattern[4] = frequency;
+        return pattern;
+    };
+    switch (effect) {
+        case Effect::CLICK:
+        case Effect::THUD:
+        case Effect::POP:
+            return transient(50);
+        case Effect::TICK:
+        case Effect::HEAVY_CLICK:
+            return transient(57);
+        case Effect::DOUBLE_CLICK:
+            return {1, 0x1001, 0, 100, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0x1001, 70, 100, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        case Effect::TEXTURE_TICK:
+            return {1, 0x1001, 0, 50, 33, 29, 0, 0, 0, 12, 59, 0, 22, 75, -21, 29, 0, 0,
+                    0x1001, 30, 100, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        default:
+            return {};
+    }
+}
+
+// Matches the framework's conservative estimate: each transient takes 30 ms.
+static int32_t getLiveTapPatternDuration(const std::vector<int32_t>& pattern) {
+    int32_t duration = 0;
+    for (size_t event = 1; event + 16 < pattern.size(); event += 17) {
+        int32_t length = pattern[event] == 0x1000 ? pattern[event + 4] : 30;
+        duration = std::max(duration, pattern[event + 1] + length);
+    }
+    return duration;
+}
+
+ndk::ScopedAStatus Vibrator::performLiveTap(Effect effect, EffectStrength es,
+                                            const std::shared_ptr<IVibratorCallback>& callback,
+                                            int32_t* _aidl_return) {
+    int32_t amplitude;
+    switch (es) {
+        case EffectStrength::LIGHT:
+            amplitude = 150;
+            break;
+        case EffectStrength::MEDIUM:
+            amplitude = 200;
+            break;
+        case EffectStrength::STRONG:
+            amplitude = 250;
+            break;
+        default:
+            return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    }
+    std::vector<int32_t> pattern = getLiveTapPattern(effect);
+    if (pattern.empty())
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+
+    std::lock_guard<std::mutex> lock(mBackend->mutex);
+    if (!mBackend->ready) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+    int32_t ret = mBackend->post(pattern.data(), pattern.size(), 0, 1, amplitude, 0);
+    if (ret < 0) {
+        ALOGE("LiveTap HE effect %d failed: %d", static_cast<int>(effect), ret);
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
+    }
+    int32_t duration = std::max(ret, getLiveTapPatternDuration(pattern));
+
+    if (callback != nullptr) {
+        std::thread([=] {
+            usleep(duration * 1000);
+            callback->onComplete();
+        }).detach();
+    }
+    *_aidl_return = duration;
+    sLastMode = MODE_PREBAKED;
+    return ndk::ScopedAStatus::ok();
+}
+
 ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
                                      const std::shared_ptr<IVibratorCallback>& callback,
                                      int32_t* _aidl_return) {
     int32_t strength;
+
+    if (mBackend->liveTap) return performLiveTap(effect, es, callback, _aidl_return);
 
     if (effect < Effect::CLICK || effect > Effect::HEAVY_CLICK)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
@@ -157,6 +240,7 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
 ndk::ScopedAStatus Vibrator::getSupportedEffects(std::vector<Effect>* _aidl_return) {
     *_aidl_return = {Effect::CLICK, Effect::DOUBLE_CLICK, Effect::TICK,
                      Effect::THUD,  Effect::POP,          Effect::HEAVY_CLICK};
+    if (mBackend->liveTap) _aidl_return->push_back(Effect::TEXTURE_TICK);
 
     return ndk::ScopedAStatus::ok();
 }

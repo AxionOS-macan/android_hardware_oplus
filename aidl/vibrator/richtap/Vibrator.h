@@ -14,6 +14,9 @@ namespace vibrator {
 class Vibrator : public BnVibrator {
   private:
     const std::shared_ptr<HapticsBackend> mBackend;
+    ndk::ScopedAStatus performLiveTap(Effect effect, EffectStrength strength,
+                                      const std::shared_ptr<IVibratorCallback>& callback,
+                                      int32_t* _aidl_return);
   public:
     explicit Vibrator(std::shared_ptr<HapticsBackend> backend);
 
