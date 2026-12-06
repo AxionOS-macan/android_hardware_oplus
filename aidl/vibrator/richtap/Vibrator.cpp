@@ -38,6 +38,7 @@ Vibrator::Vibrator(std::shared_ptr<HapticsBackend> backend) : mBackend(std::move
 ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
     *_aidl_return = IVibrator::CAP_ON_CALLBACK | IVibrator::CAP_PERFORM_CALLBACK |
                     IVibrator::CAP_AMPLITUDE_CONTROL;
+    if (mBackend->liveTap) *_aidl_return |= IVibrator::CAP_COMPOSE_EFFECTS;
 
     return ndk::ScopedAStatus::ok();
 }
@@ -266,27 +267,139 @@ ndk::ScopedAStatus Vibrator::setExternalControl(bool enabled __unused) {
     return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
 }
 
-ndk::ScopedAStatus Vibrator::getCompositionDelayMax(int32_t* maxDelayMs __unused) {
-    return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
-}
+static constexpr int32_t kLiveTapCompositionDelayMax = 1000;
+static constexpr int32_t kLiveTapCompositionSizeMax = 16;  // HE1 event limit
+static constexpr int32_t kLiveTapTransientDuration = 30;
+static constexpr int32_t kLiveTapSpinDuration = 43;
+// Matches the MEDIUM prebaked gain, so a scale 1.0 primitive feels like a MEDIUM tap.
+static constexpr int32_t kLiveTapCompositionAmplitude = 200;
 
-ndk::ScopedAStatus Vibrator::getCompositionSizeMax(int32_t* maxSize __unused) {
-    return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
-}
-
-ndk::ScopedAStatus Vibrator::getSupportedPrimitives(
-        std::vector<CompositePrimitive>* supported __unused) {
+ndk::ScopedAStatus Vibrator::getCompositionDelayMax(int32_t* maxDelayMs) {
+    if (!mBackend->liveTap)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    *maxDelayMs = kLiveTapCompositionDelayMax;
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Vibrator::getPrimitiveDuration(CompositePrimitive primitive __unused,
-                                                  int32_t* durationMs __unused) {
-    return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+ndk::ScopedAStatus Vibrator::getCompositionSizeMax(int32_t* maxSize) {
+    if (!mBackend->liveTap)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    *maxSize = kLiveTapCompositionSizeMax;
+    return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composite __unused,
-                                     const std::shared_ptr<IVibratorCallback>& callback __unused) {
-    return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+ndk::ScopedAStatus Vibrator::getSupportedPrimitives(std::vector<CompositePrimitive>* supported) {
+    if (mBackend->liveTap) {
+        *supported = {CompositePrimitive::NOOP, CompositePrimitive::CLICK,
+                      CompositePrimitive::THUD, CompositePrimitive::SPIN,
+                      CompositePrimitive::LIGHT_TICK, CompositePrimitive::LOW_TICK};
+    }
+    return ndk::ScopedAStatus::ok();
+}
+
+static int32_t getLiveTapPrimitiveDuration(CompositePrimitive primitive) {
+    switch (primitive) {
+        case CompositePrimitive::NOOP:
+            return 0;
+        case CompositePrimitive::CLICK:
+        case CompositePrimitive::THUD:
+        case CompositePrimitive::LIGHT_TICK:
+        case CompositePrimitive::LOW_TICK:
+            return kLiveTapTransientDuration;
+        case CompositePrimitive::SPIN:
+            return kLiveTapSpinDuration;
+        default:
+            return -1;
+    }
+}
+
+ndk::ScopedAStatus Vibrator::getPrimitiveDuration(CompositePrimitive primitive,
+                                                  int32_t* durationMs) {
+    int32_t duration = mBackend->liveTap ? getLiveTapPrimitiveDuration(primitive) : -1;
+    if (duration < 0)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    *durationMs = duration;
+    return ndk::ScopedAStatus::ok();
+}
+
+// Appends one HE1 event (17 ints) for a primitive starting at time ms.
+static void appendLiveTapPrimitive(std::vector<int32_t>& pattern, CompositePrimitive primitive,
+                                   int32_t time, int32_t intensity) {
+    std::vector<int32_t> event(17, 0);
+    event[1] = time;
+    event[2] = intensity;
+    switch (primitive) {
+        case CompositePrimitive::SPIN:
+            // Short continuous swell, like MSDL's SPIN waveform fallback (40 -> 80 -> 40).
+            event[0] = 0x1000;
+            event[3] = 50;
+            event[4] = kLiveTapSpinDuration;
+            event[5] = 0;  event[6] = 50;   event[7] = 0;
+            event[8] = 20; event[9] = 100;  event[10] = 0;
+            event[11] = 23; event[12] = 50; event[13] = 0;
+            event[14] = kLiveTapSpinDuration; event[15] = 0; event[16] = 0;
+            break;
+        case CompositePrimitive::LOW_TICK:
+            event[0] = 0x1001;
+            event[3] = 20;
+            break;
+        case CompositePrimitive::LIGHT_TICK:
+            event[0] = 0x1001;
+            event[3] = 57;
+            break;
+        default:  // CLICK, THUD
+            event[0] = 0x1001;
+            event[3] = 50;
+            break;
+    }
+    pattern.insert(pattern.end(), event.begin(), event.end());
+}
+
+ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composite,
+                                     const std::shared_ptr<IVibratorCallback>& callback) {
+    if (!mBackend->liveTap)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    if (composite.empty() || composite.size() > kLiveTapCompositionSizeMax)
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+
+    // CompositeEffect::delayMs is the pause after the previous primitive ends.
+    std::vector<int32_t> pattern = {1};
+    int32_t time = 0;
+    for (const auto& effect : composite) {
+        int32_t duration = getLiveTapPrimitiveDuration(effect.primitive);
+        if (duration < 0)
+            return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+        if (effect.delayMs < 0 || effect.delayMs > kLiveTapCompositionDelayMax ||
+            !(effect.scale >= 0.0f && effect.scale <= 1.0f))
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+
+        time += effect.delayMs;
+        int32_t intensity = static_cast<int32_t>(effect.scale * 100.0f + 0.5f);
+        if (effect.primitive != CompositePrimitive::NOOP && intensity > 0) {
+            appendLiveTapPrimitive(pattern, effect.primitive, time, intensity);
+        }
+        time += duration;
+    }
+
+    std::lock_guard<std::mutex> lock(mBackend->mutex);
+    if (!mBackend->ready) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+    if (pattern.size() > 1) {
+        int32_t ret = mBackend->post(pattern.data(), pattern.size(), 0, 1,
+                                     kLiveTapCompositionAmplitude, 0);
+        if (ret < 0) {
+            ALOGE("LiveTap HE composition failed: %d", ret);
+            return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
+        }
+    }
+
+    if (callback != nullptr) {
+        std::thread([=] {
+            usleep(time * 1000);
+            callback->onComplete();
+        }).detach();
+    }
+    sLastMode = MODE_PREBAKED;
+    return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Vibrator::getSupportedAlwaysOnEffects(
