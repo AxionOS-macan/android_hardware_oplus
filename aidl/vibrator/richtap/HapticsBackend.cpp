@@ -39,6 +39,8 @@ HapticsBackend::HapticsBackend() {
         LOAD(mEnvelope, "si_vibra_looper_envelope");
         LOAD(mScale, "si_vibra_dynamic_scale");
         LOAD(mF0, "si_vibra_setting_f0");
+        mStopHe = reinterpret_cast<decltype(mStopHe)>(
+                dlsym(library, "si_vibra_looper_stopPerformHe"));
         int (*initialize)() = nullptr;
         void (*start)() = nullptr;
         LOAD(initialize, "si_vibra_init");
@@ -49,6 +51,7 @@ HapticsBackend::HapticsBackend() {
     } else {
         mOn = aac_vibra_looper_on;
         mOff = aac_vibra_off;
+        mStopHe = aac_vibra_looper_stopPerformHe;
         mAmplitude = aac_vibra_setAmplitude;
         mPerform = aac_vibra_looper_prebaked_effect;
         mPost = aac_vibra_looper_post;

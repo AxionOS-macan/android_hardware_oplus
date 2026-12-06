@@ -45,6 +45,7 @@ ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
 ndk::ScopedAStatus Vibrator::off() {
     std::lock_guard<std::mutex> lock(mBackend->mutex);
     if (!mBackend->ready) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+    mBackend->stopHe();
     int32_t ret = mBackend->off();
     if (ret) {
         ALOGE("AAC off failed: %d\n", ret);

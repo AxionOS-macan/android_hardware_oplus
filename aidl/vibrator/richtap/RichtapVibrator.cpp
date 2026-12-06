@@ -39,7 +39,10 @@ ndk::ScopedAStatus RichtapVibrator::on(int32_t ms, const std::shared_ptr<IRichta
     return run(callback, [&] { return mBackend->on(ms); });
 }
 ndk::ScopedAStatus RichtapVibrator::off(const std::shared_ptr<IRichtapCallback>& callback) {
-    return run(callback, [&] { return mBackend->off(); });
+    return run(callback, [&] {
+        mBackend->stopHe();
+        return mBackend->off();
+    });
 }
 ndk::ScopedAStatus RichtapVibrator::stop(const std::shared_ptr<IRichtapCallback>& callback) {
     // off cancels all playback modes, including on(), envelopes, and patterns.

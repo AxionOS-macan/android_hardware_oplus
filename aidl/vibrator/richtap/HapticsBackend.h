@@ -16,6 +16,8 @@ class HapticsBackend {
     bool liveTap = false;
     int32_t on(uint32_t ms) { return mOn(ms); }
     int32_t off() { return mOff(); }
+    // Drop queued HE patterns so they don't keep playing after a stop.
+    void stopHe() { if (mStopHe) mStopHe(); }
     int32_t amplitude(uint8_t value) { return mAmplitude(value); }
     int32_t perform(uint32_t effect, int32_t strength) { return mPerform(effect, strength); }
     int32_t post(const int32_t* data, int32_t size, int32_t interval, int32_t loops,
@@ -34,6 +36,7 @@ class HapticsBackend {
   private:
     int32_t (*mOn)(uint32_t) = nullptr;
     int32_t (*mOff)() = nullptr;
+    bool (*mStopHe)() = nullptr;
     int32_t (*mAmplitude)(uint8_t) = nullptr;
     int32_t (*mPerform)(uint32_t, int32_t) = nullptr;
     int32_t (*mPost)(const int32_t*, int32_t, int32_t, int32_t, int32_t, int32_t) = nullptr;
