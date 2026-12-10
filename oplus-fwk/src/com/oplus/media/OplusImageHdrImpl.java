@@ -21,6 +21,11 @@ public class OplusImageHdrImpl {
     private static final String TAG = "OplusImageHdrImpl_Java";
     private static final int WORKING_COMPRESS_STORAGE = 4096;
 
+    // liboplusImageHdrImpl comes with ColorOS and pulls in its private HEIF
+    // stack, so it is not shipped. Without it, decode the base image with
+    // BitmapFactory and report no gainmap, instead of failing to load.
+    private static final boolean sNativeLoaded;
+
     public static class GainmapInfo {
         public int mBaseImageType;
         public float mDisplayRatioHdr;
@@ -49,7 +54,23 @@ public class OplusImageHdrImpl {
 
     static {
         Log.v(TAG, "loadLibrary");
-        System.loadLibrary("oplusImageHdrImpl");
+        boolean loaded = false;
+        try {
+            System.loadLibrary("oplusImageHdrImpl");
+            loaded = true;
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "liboplusImageHdrImpl not available, using BitmapFactory");
+        }
+        sNativeLoaded = loaded;
+    }
+
+    private static Bitmap decodeWithoutGainmap(InputStream inputStream,
+            BitmapFactory.Options opts) {
+        Bitmap bitmap = BitmapFactory.decodeStream(inputStream, null, opts);
+        if (bitmap != null && bitmap.hasGainmap()) {
+            bitmap.setGainmap(null);
+        }
+        return bitmap;
     }
 
     private static int nativeCompressFormat(Bitmap.CompressFormat format) {
@@ -70,6 +91,9 @@ public class OplusImageHdrImpl {
     }
 
     public static GainmapInfo demuxFile(FileDescriptor fd) throws IOException {
+        if (!sNativeLoaded) {
+            return null;
+        }
         try (FileInputStream inputStream = new FileInputStream(fd)) {
             return nativeDemuxFile(inputStream, new byte[DECODE_BUFFER_SIZE]);
         } catch (Exception e) {
@@ -79,6 +103,9 @@ public class OplusImageHdrImpl {
     }
 
     public static GainmapInfo demuxFile(InputStream inputStream) {
+        if (!sNativeLoaded) {
+            return null;
+        }
         try {
             return nativeDemuxFile(inputStream, new byte[DECODE_BUFFER_SIZE]);
         } catch (Exception e) {
@@ -90,6 +117,9 @@ public class OplusImageHdrImpl {
     public static Bitmap decodeBaseJpeg(FileDescriptor fd, BitmapFactory.Options opts)
             throws IOException {
         try (FileInputStream inputStream = new FileInputStream(fd)) {
+            if (!sNativeLoaded) {
+                return decodeWithoutGainmap(inputStream, opts);
+            }
             return nativeDecodeBaseJpeg(inputStream, new byte[DECODE_BUFFER_SIZE], opts);
         } catch (Exception e) {
             Log.e(TAG, "Unable to parse this file: " + e);
@@ -99,6 +129,9 @@ public class OplusImageHdrImpl {
 
     public static Bitmap decodeBaseJpeg(InputStream inputStream, BitmapFactory.Options opts) {
         try {
+            if (!sNativeLoaded) {
+                return decodeWithoutGainmap(inputStream, opts);
+            }
             return nativeDecodeBaseJpeg(inputStream, new byte[DECODE_BUFFER_SIZE], opts);
         } catch (Exception e) {
             Log.e(TAG, "Unable to parse this file: " + e);
@@ -108,6 +141,9 @@ public class OplusImageHdrImpl {
 
     public static GainmapInfo decodeGainmapAndMetadata(FileDescriptor fd, int sampleSize)
             throws IOException {
+        if (!sNativeLoaded) {
+            return null;
+        }
         try (FileInputStream inputStream = new FileInputStream(fd)) {
             return nativeDecodeGainmapAndMetadata(
                     inputStream, new byte[DECODE_BUFFER_SIZE], sampleSize);
@@ -118,6 +154,9 @@ public class OplusImageHdrImpl {
     }
 
     public static GainmapInfo decodeGainmapAndMetadata(InputStream inputStream, int sampleSize) {
+        if (!sNativeLoaded) {
+            return null;
+        }
         try {
             return nativeDecodeGainmapAndMetadata(
                     inputStream, new byte[DECODE_BUFFER_SIZE], sampleSize);
@@ -141,6 +180,9 @@ public class OplusImageHdrImpl {
         }
         if (quality < 0 || quality > 100) {
             Log.e(TAG, "quality must be 0..100");
+            return false;
+        }
+        if (!sNativeLoaded) {
             return false;
         }
         try {
