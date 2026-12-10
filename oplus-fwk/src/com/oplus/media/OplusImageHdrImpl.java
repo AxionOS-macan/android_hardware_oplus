@@ -2,6 +2,7 @@ package com.oplus.media;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Gainmap;
 import android.util.Log;
 
 import java.io.FileDescriptor;
@@ -16,14 +17,16 @@ public class OplusImageHdrImpl {
     private static final int ANDROID_BITMAP_COMPRESS_FORMAT_WEBP_LOSSLESS = 4;
     private static final int ANDROID_BITMAP_COMPRESS_FORMAT_WEBP_LOSSY = 3;
     private static final int DECODE_BUFFER_SIZE = 16384;
+    // demuxFile only needs the metadata, so it decodes a small copy.
+    private static final int DEMUX_SAMPLE_SIZE = 32;
     private static final int QUALITY_MAX = 100;
     private static final int QUALITY_MIN = 0;
     private static final String TAG = "OplusImageHdrImpl_Java";
     private static final int WORKING_COMPRESS_STORAGE = 4096;
 
     // liboplusImageHdrImpl comes with ColorOS and pulls in its private HEIF
-    // stack, so it is not shipped. Without it, decode the base image with
-    // BitmapFactory and report no gainmap, instead of failing to load.
+    // stack, so it is not shipped. Without it, read Ultra HDR images with
+    // BitmapFactory, which decodes their gainmap, instead of failing to load.
     private static final boolean sNativeLoaded;
 
     public static class GainmapInfo {
@@ -73,6 +76,40 @@ public class OplusImageHdrImpl {
         return bitmap;
     }
 
+    // The gallery converts these fields to and from android.graphics.Gainmap
+    // one to one. AOSP has no HDR scale, for which the gallery reads -1.
+    private static GainmapInfo decodeGainmap(InputStream inputStream, int sampleSize,
+            boolean withGainmap) {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = Math.max(1, sampleSize);
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        opts.inScaled = false;
+        Bitmap bitmap = BitmapFactory.decodeStream(inputStream, null, opts);
+        if (bitmap == null) {
+            return null;
+        }
+        try {
+            Gainmap gainmap = bitmap.getGainmap();
+            if (gainmap == null) {
+                return null;
+            }
+            GainmapInfo info = new GainmapInfo();
+            info.mIsJpegR = true;
+            info.mGainmapRatioMin = gainmap.getRatioMin();
+            info.mGainmapRatioMax = gainmap.getRatioMax();
+            info.mGainmapGamma = gainmap.getGamma();
+            info.mEpsilonSdr = gainmap.getEpsilonSdr();
+            info.mEpsilonHdr = gainmap.getEpsilonHdr();
+            info.mDisplayRatioSdr = gainmap.getMinDisplayRatioForHdrTransition();
+            info.mDisplayRatioHdr = gainmap.getDisplayRatioForFullHdr();
+            info.mHdrScale = -1f;
+            info.mGainmap = withGainmap ? gainmap.getGainmapContents() : null;
+            return info;
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
     private static int nativeCompressFormat(Bitmap.CompressFormat format) {
         if (format == Bitmap.CompressFormat.JPEG) {
             return ANDROID_BITMAP_COMPRESS_FORMAT_JPEG;
@@ -91,10 +128,10 @@ public class OplusImageHdrImpl {
     }
 
     public static GainmapInfo demuxFile(FileDescriptor fd) throws IOException {
-        if (!sNativeLoaded) {
-            return null;
-        }
         try (FileInputStream inputStream = new FileInputStream(fd)) {
+            if (!sNativeLoaded) {
+                return decodeGainmap(inputStream, DEMUX_SAMPLE_SIZE, false);
+            }
             return nativeDemuxFile(inputStream, new byte[DECODE_BUFFER_SIZE]);
         } catch (Exception e) {
             Log.e(TAG, "Unable to parse this file: " + e);
@@ -103,10 +140,10 @@ public class OplusImageHdrImpl {
     }
 
     public static GainmapInfo demuxFile(InputStream inputStream) {
-        if (!sNativeLoaded) {
-            return null;
-        }
         try {
+            if (!sNativeLoaded) {
+                return decodeGainmap(inputStream, DEMUX_SAMPLE_SIZE, false);
+            }
             return nativeDemuxFile(inputStream, new byte[DECODE_BUFFER_SIZE]);
         } catch (Exception e) {
             Log.e(TAG, "Unable to parse this file: " + e);
@@ -141,10 +178,10 @@ public class OplusImageHdrImpl {
 
     public static GainmapInfo decodeGainmapAndMetadata(FileDescriptor fd, int sampleSize)
             throws IOException {
-        if (!sNativeLoaded) {
-            return null;
-        }
         try (FileInputStream inputStream = new FileInputStream(fd)) {
+            if (!sNativeLoaded) {
+                return decodeGainmap(inputStream, sampleSize, true);
+            }
             return nativeDecodeGainmapAndMetadata(
                     inputStream, new byte[DECODE_BUFFER_SIZE], sampleSize);
         } catch (Exception e) {
@@ -154,10 +191,10 @@ public class OplusImageHdrImpl {
     }
 
     public static GainmapInfo decodeGainmapAndMetadata(InputStream inputStream, int sampleSize) {
-        if (!sNativeLoaded) {
-            return null;
-        }
         try {
+            if (!sNativeLoaded) {
+                return decodeGainmap(inputStream, sampleSize, true);
+            }
             return nativeDecodeGainmapAndMetadata(
                     inputStream, new byte[DECODE_BUFFER_SIZE], sampleSize);
         } catch (Exception e) {
